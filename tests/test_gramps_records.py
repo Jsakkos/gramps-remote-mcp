@@ -644,3 +644,20 @@ def test_unconfirmed_tag_is_configurable_and_used_by_add_person(fake):
 def test_blank_unconfirmed_tag_falls_back_to_default():
     c = GrampsClient("https://example.test", "bot", "secret", unconfirmed_tag="  ")
     assert c.unconfirmed_tag == "Unbestätigt"
+
+
+def test_list_events_handles_string_types_as_the_live_api_returns_them(client, fake):
+    # The live API serializes GrampsType fields as plain strings on read
+    # ("Birth"), even though it accepts the {"_class": "EventType", ...} form on write.
+    seed_person(fake)
+    fake.seed(
+        "events",
+        "E0048",
+        _class="Event",
+        type="Birth",
+        date={"dateval": [0, 0, 0, False], "modifier": 6, "text": "29 Sept 1962"},
+    )
+    fake.by_id("people", "I0001")["event_ref_list"] = [{"_class": "EventRef", "ref": "h_E0048"}]
+    events = client.list_events("person", "I0001")
+    assert events[0]["type"] == "Birth"
+    assert events[0]["date"] == "29 Sept 1962"

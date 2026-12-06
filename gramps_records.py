@@ -404,12 +404,16 @@ class RecordsMixin:
             place_names = {p["handle"]: _place_name(p) for p in self._list_places_raw()}
         out = []
         for ev in events:
-            etype = ev.get("type") or {}
-            value = etype.get("value")
+            etype = ev.get("type") or ""
+            # The live API returns GrampsType fields as plain strings on read
+            # ("Birth"); the dict form only appears in objects we built ourselves.
+            if isinstance(etype, dict):
+                value = etype.get("value")
+                etype = etype.get("string") or _EVENT_TYPE_NAMES.get(value, str(value))
             out.append(
                 {
                     "event_id": ev.get("gramps_id"),
-                    "type": etype.get("string") or _EVENT_TYPE_NAMES.get(value, str(value)),
+                    "type": etype,
                     "date": _format_date(ev.get("date")),
                     "place": place_names.get(ev.get("place"), ""),
                     "description": ev.get("description") or "",
