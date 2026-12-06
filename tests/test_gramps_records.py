@@ -661,3 +661,143 @@ def test_list_events_handles_string_types_as_the_live_api_returns_them(client, f
     events = client.list_events("person", "I0001")
     assert events[0]["type"] == "Birth"
     assert events[0]["date"] == "29 Sept 1962"
+
+
+# --- update_event -----------------------------------------------------------
+
+
+def seed_birth(fake, client):
+    seed_person(fake)
+    result = client.add_event("person", "I0001", "birth", year=1936, quality="about")
+    return result["event_id"]
+
+
+def test_update_event_changes_date_and_returns_before_after(client, fake):
+    event_id = seed_birth(fake, client)
+    result = client.update_event(event_id, year=1937, month=3, day=14)
+    assert result["event_id"] == event_id
+    assert result["before"]["date"] == "about 1936"
+    assert result["after"]["date"] == "1937-03-14"
+    assert result["after"]["type"] == "Birth"
+    assert result["delta"] == {}
+    stored = fake.by_id("events", event_id)
+    assert stored["date"]["dateval"] == [14, 3, 1937, False]
+    assert stored["date"]["modifier"] == 0
+
+
+def test_update_event_between_date(client, fake):
+    event_id = seed_birth(fake, client)
+    result = client.update_event(event_id, year=1930, quality="between", year_to=1935)
+    assert result["after"]["date"] == "between 1930 and 1935"
+
+
+def test_update_event_leaves_unpassed_fields_alone(client, fake):
+    seed_person(fake)
+    event_id = client.add_event(
+        "person", "I0001", "residence", year=1971, place="Pacifica", description="house"
+    )["event_id"]
+    result = client.update_event(event_id, description="apartment")
+    assert result["after"]["date"] == "1971"
+    assert result["after"]["place"] == "Pacifica"
+    assert result["after"]["description"] == "apartment"
+    assert result["before"]["description"] == "house"
+
+
+def test_update_event_can_clear_description(client, fake):
+    seed_person(fake)
+    event_id = client.add_event("person", "I0001", "residence", description="x")["event_id"]
+    assert client.update_event(event_id, description="")["after"]["description"] == ""
+
+
+def test_update_event_reuses_existing_place_by_name(client, fake):
+    event_id = seed_birth(fake, client)
+    fake.seed("places", "P0005", _class="Place", name={"_class": "PlaceName", "value": "Aegina"})
+    result = client.update_event(event_id, place="aegina")
+    assert result["after"]["place"] == "Aegina"
+    assert result["place_id"] == "P0005"
+    assert result["place_created"] is False
+    assert result["delta"] == {}
+    assert fake.by_id("events", event_id)["place"] == "h_P0005"
+
+
+def test_update_event_creates_place_when_no_match(client, fake):
+    event_id = seed_birth(fake, client)
+    result = client.update_event(event_id, place="Koumani, Greece")
+    assert result["place_created"] is True
+    assert result["delta"] == {"places": 1}
+    place = fake.by_id("places", result["place_id"])
+    assert place["name"]["value"] == "Koumani, Greece"
+    assert result["after"]["place"] == "Koumani, Greece"
+
+
+def test_update_event_by_place_id(client, fake):
+    event_id = seed_birth(fake, client)
+    fake.seed("places", "P0005", _class="Place", name={"_class": "PlaceName", "value": "Pacifica"})
+    result = client.update_event(event_id, place_id="P0005")
+    assert fake.by_id("events", event_id)["place"] == "h_P0005"
+    assert result["after"]["place"] == "Pacifica"
+
+
+def test_update_event_rejects_both_place_and_place_id(client, fake):
+    event_id = seed_birth(fake, client)
+    with pytest.raises(ValueError):
+        client.update_event(event_id, place="X", place_id="P0005")
+
+
+def test_update_event_requires_some_change(client, fake):
+    event_id = seed_birth(fake, client)
+    with pytest.raises(ValueError):
+        client.update_event(event_id)
+
+
+def test_update_event_rejects_month_without_year(client, fake):
+    event_id = seed_birth(fake, client)
+    with pytest.raises(ValueError):
+        client.update_event(event_id, month=3)
+    assert fake.by_id("events", event_id)["date"]["dateval"][2] == 1936
+
+
+def test_update_event_rejects_bad_date_before_writing(client, fake):
+    event_id = seed_birth(fake, client)
+    puts_before = sum(1 for c in fake.calls if c[0] == "PUT")
+    with pytest.raises(ValueError):
+        client.update_event(event_id, year=1937, month=2, day=30)
+    assert sum(1 for c in fake.calls if c[0] == "PUT") == puts_before
+
+
+def test_update_event_unknown_id(client, fake):
+    with pytest.raises(RecordNotFoundError):
+        client.update_event("E4040", year=1900)
+
+
+def test_update_event_unknown_place_id_changes_nothing(client, fake):
+    event_id = seed_birth(fake, client)
+    with pytest.raises(RecordNotFoundError):
+        client.update_event(event_id, place_id="P404")
+    assert "place" not in fake.by_id("events", event_id)
+
+
+def test_update_event_rolls_back_created_place_when_put_fails(client, fake):
+    event_id = seed_birth(fake, client)
+    fake.fail_put = "events"
+    with pytest.raises(requests.HTTPError):
+        client.update_event(event_id, place="Nowhere")
+    assert fake.counts()["places"] == 0
+
+
+def test_update_event_guard_raises_on_unexpected_count_change(client, fake):
+    event_id = seed_birth(fake, client)
+    fake.phantom = "places"
+    with pytest.raises(RecordCountMismatchError):
+        client.update_event(event_id, place="Somewhere")
+
+
+def test_update_event_sends_string_type_back_in_dict_form(client, fake):
+    # The live API reads type as "Birth"; the PUT should carry the EventType dict.
+    seed_person(fake)
+    fake.seed("events", "E0048", _class="Event", type="Birth", description="")
+    result = client.update_event("E0048", year=1962, month=9, day=29)
+    assert result["before"]["type"] == "Birth"
+    assert result["after"]["type"] == "Birth"
+    put = [c for c in fake.calls if c[0] == "PUT"][-1][2]
+    assert put["type"] == {"_class": "EventType", "value": 12, "string": ""}

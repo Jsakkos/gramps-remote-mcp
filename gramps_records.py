@@ -207,6 +207,25 @@ def _place_name(place):
     return name.get("value") or place.get("title") or ""
 
 
+def _event_summary(ev, place_names):
+    """One event as the readable dict list_events/update_event return."""
+    etype = ev.get("type") or ""
+    # The live API returns GrampsType fields as plain strings on read
+    # ("Birth"); the dict form only appears in objects we built ourselves.
+    if isinstance(etype, dict):
+        value = etype.get("value")
+        etype = etype.get("string") or _EVENT_TYPE_NAMES.get(value, str(value))
+    return {
+        "event_id": ev.get("gramps_id"),
+        "type": etype,
+        "date": _format_date(ev.get("date")),
+        "place": place_names.get(ev.get("place"), ""),
+        "description": ev.get("description") or "",
+        "citations": len(ev.get("citation_list") or []),
+        "private": bool(ev.get("private")),
+    }
+
+
 class RecordsMixin:
     # --- plumbing ---------------------------------------------------------
 
@@ -402,26 +421,89 @@ class RecordsMixin:
         place_names = {}
         if any(e.get("place") for e in events):
             place_names = {p["handle"]: _place_name(p) for p in self._list_places_raw()}
-        out = []
-        for ev in events:
-            etype = ev.get("type") or ""
-            # The live API returns GrampsType fields as plain strings on read
-            # ("Birth"); the dict form only appears in objects we built ourselves.
-            if isinstance(etype, dict):
-                value = etype.get("value")
-                etype = etype.get("string") or _EVENT_TYPE_NAMES.get(value, str(value))
-            out.append(
-                {
-                    "event_id": ev.get("gramps_id"),
-                    "type": etype,
-                    "date": _format_date(ev.get("date")),
-                    "place": place_names.get(ev.get("place"), ""),
-                    "description": ev.get("description") or "",
-                    "citations": len(ev.get("citation_list") or []),
-                    "private": bool(ev.get("private")),
-                }
-            )
-        return out
+        return [_event_summary(ev, place_names) for ev in events]
+
+    def update_event(
+        self,
+        event_id,
+        year=None,
+        month=None,
+        day=None,
+        quality=None,
+        year_to=None,
+        place=None,
+        place_id=None,
+        description=None,
+    ):
+        """Change an existing event's date, place and/or description.
+
+        Only what is passed changes. A date change needs `year` (month/day/
+        quality/year_to refine it) and replaces the whole date. `place` is a
+        name, matched case-insensitively or created; `place_id` names an
+        existing place. `description=""` clears the description.
+        """
+        if place and place_id:
+            raise ValueError("give either place (a name) or place_id, not both")
+        place = place.strip() if place else None
+        changes_date = any(v is not None for v in (year, month, day, quality, year_to))
+        if not (changes_date or place or place_id or description is not None):
+            raise ValueError("nothing to change: pass a date, place, place_id or description")
+        date = _event_date(year, month, day, quality, year_to) if changes_date else None
+
+        # Resolve everything that can fail BEFORE writing anything.
+        event = self._get_by_id("event", event_id)
+        place_obj = None
+        place_created = False
+        if place_id:
+            place_obj = self._get_by_id("place", place_id)
+        elif place:
+            place_obj = self._find_place_by_name(place)
+            place_created = place_obj is None
+
+        places = {p["handle"]: _place_name(p) for p in self._list_places_raw()}
+        before = _event_summary(event, places)
+
+        # The live API reads GrampsType fields as plain strings ("Birth") but
+        # expects the dict form on write.
+        if isinstance(event.get("type"), str):
+            event["type"] = _event_type(event["type"])
+
+        def write():
+            nonlocal place_obj
+            created = []
+            try:
+                if place_created:
+                    place_obj = self._create_with_rollback(
+                        created,
+                        "places",
+                        {
+                            "_class": "Place",
+                            "name": {"_class": "PlaceName", "value": place},
+                            "title": place,
+                        },
+                    )
+                if date:
+                    event["date"] = date
+                if place_obj:
+                    event["place"] = place_obj["handle"]
+                if description is not None:
+                    event["description"] = description
+                self._put_obj("event", event)
+            except Exception:
+                self._rollback(created)
+                raise
+
+        _, delta = self._counted({"places": 1 if place_created else 0}, write)
+        if place_obj:
+            places[place_obj["handle"]] = _place_name(place_obj)
+        return {
+            "event_id": event_id,
+            "before": before,
+            "after": _event_summary(event, places),
+            "place_id": place_obj["gramps_id"] if place_obj else None,
+            "place_created": place_created,
+            "delta": delta,
+        }
 
     # --- sources & citations ------------------------------------------------
 

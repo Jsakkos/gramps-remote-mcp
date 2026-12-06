@@ -377,6 +377,40 @@ def create_server(client, enable_destructive=None, backup_dir=None, media_upload
         return client.list_events(target_type, target_id)
 
     @register
+    def gramps_update_event(
+        event_id: str,
+        year: int | None = None,
+        month: int | None = None,
+        day: int | None = None,
+        quality: str | None = None,
+        year_to: int | None = None,
+        place: str | None = None,
+        place_id: str | None = None,
+        description: str | None = None,
+    ) -> dict:
+        """Change an EXISTING event's date, place and/or description. Non-destructive edit.
+
+        event_id: the event's Gramps ID (find it with gramps_list_events).
+        Only the fields you pass change; everything else (type, citations, other
+        fields) stays as it is. At least one change is required.
+        Date: passing `year` replaces the whole date, so give month and day too if they
+        should stay. quality one of 'exact' (default), 'about', 'before', 'after',
+        'estimated', 'between' (needs year_to). month/day without year is rejected,
+        as are impossible dates (e.g. 30 Feb). The date cannot be removed here.
+        Place: either `place`, a name matched case-insensitively against existing
+        place names and created if none matches (check gramps_list_places first to
+        reuse one), or `place_id` of an existing place, not both.
+        description: new text; "" clears it.
+        Guard: no object counts move (places +1 when a place was created).
+        Returns {event_id, before, after, place_id, place_created, delta}, where
+        before/after are summaries shaped like gramps_list_events entries
+        ({event_id, type, date, place, description, citations, private}).
+        """
+        return client.update_event(
+            event_id, year, month, day, quality, year_to, place, place_id, description
+        )
+
+    @register
     def gramps_list_places(query: str | None = None) -> list:
         """List places whose name contains `query` (case-insensitive; omit for all).
 

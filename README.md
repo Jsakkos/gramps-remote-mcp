@@ -13,7 +13,7 @@ record-count guards.
 
 ## Tools
 
-The server exposes 40 tools over the MCP **stdio** transport, plus 4 optional destructive
+The server exposes 41 tools over the MCP **stdio** transport, plus 4 optional destructive
 tools (`gramps_delete_person`, `gramps_delete_family`, `gramps_delete_blog_post`,
 `gramps_delete_all_objects`) that are registered only when explicitly enabled — see
 [Destructive tools](#destructive-tools).
@@ -61,6 +61,7 @@ to link them are rolled back best-effort, so failures do not leave orphans.
 | --- | --- |
 | `gramps_add_event(target_type, target_id, event_type, year=None, month=None, day=None, quality=None, year_to=None, place=None, place_id=None, description=None, citation_id=None)` | Add an event (birth, death, marriage, immigration, naturalization, residence, … or a custom type) to a person or family, with a full or partial date, a place (matched by name or created, or by `place_id`), and an optional citation. A person's first birth/death becomes their primary one. |
 | `gramps_list_events(target_type, target_id)` | Readable list of a person's or family's events (type, date, place, description). |
+| `gramps_update_event(event_id, year=None, month=None, day=None, quality=None, year_to=None, place=None, place_id=None, description=None)` | Correct an existing event's date, place (matched by name or created, or by `place_id`) and/or description; only the fields passed change. Returns before/after summaries. |
 | `gramps_list_places(query=None)` | Find existing places by name, to reuse rather than duplicate. |
 | `gramps_add_source(title, author=None, pubinfo=None, note=None)` | Create a source (record collection, book, website). |
 | `gramps_list_sources(query=None)` | Find sources by title (blog posts excluded). |

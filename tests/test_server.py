@@ -634,15 +634,15 @@ def test_gramps_delete_all_objects_accepts_expected_count_zero():
     client.delete_all_objects.assert_called_once_with(expected_count=0)
 
 
-def test_tool_counts_are_40_off_and_44_on():
+def test_tool_counts_are_41_off_and_45_on():
     # The README states these numbers and they drift every wave; fail here rather than
     # in review. Update both this test and README.md when a wave adds a tool.
     client = MagicMock()
     _, off = create_server(client, enable_destructive=False)
     _, on = create_server(client, enable_destructive=True)
 
-    assert len(off) == 40
-    assert len(on) == 44
+    assert len(off) == 41
+    assert len(on) == 45
 
 
 # --- records on existing objects (events, sources, citations, notes, media) ---
@@ -687,6 +687,21 @@ def test_gramps_list_events_delegates():
     _, tools = create_server(client)
     tools["gramps_list_events"]("family", "F0001")
     client.list_events.assert_called_once_with("family", "F0001")
+
+
+def test_gramps_update_event_delegates_all_fields():
+    client = MagicMock()
+    client.update_event.return_value = {"event_id": "E0048"}
+    _, tools = create_server(client)
+
+    result = tools["gramps_update_event"](
+        "E0048", year=1962, month=9, day=29, place="Athens, Greece", description="d"
+    )
+
+    client.update_event.assert_called_once_with(
+        "E0048", 1962, 9, 29, None, None, "Athens, Greece", None, "d"
+    )
+    assert result == {"event_id": "E0048"}
 
 
 def test_gramps_add_source_and_list_sources_delegate():
