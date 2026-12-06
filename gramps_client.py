@@ -5,6 +5,7 @@ import unicodedata
 import requests
 
 from gramps_blog import BlogMixin
+from gramps_records import _DATE_MODIFIERS, RecordsMixin
 
 # Tag applied to tentative records; the exact contract that couples add_person
 # (applies it) to confirm_person (removes it). Keep as a single source of truth.
@@ -111,16 +112,6 @@ DELETE_ALL_MAX_TIMEOUT = 300
 # Long, like EXPORT_TIMEOUT/IMPORT_HTTP_TIMEOUT: a synchronous deployment answers only
 # once the wipe (including a full search reindex) has finished.
 DELETE_ALL_HTTP_TIMEOUT = 300
-
-
-_DATE_MODIFIERS = {
-    "exact": 0,
-    "about": 3,
-    "before": 1,
-    "after": 2,
-    "estimated": 0,
-    "between": 4,
-}
 
 
 def _advertised_retry_after(resp):
@@ -280,8 +271,16 @@ def _first_name_mutation(first_name):
     return mutate
 
 
-class GrampsClient(BlogMixin):
-    def __init__(self, base_url, username, password, blog_body_format=None, _sleep=time.sleep):
+class GrampsClient(BlogMixin, RecordsMixin):
+    def __init__(
+        self,
+        base_url,
+        username,
+        password,
+        blog_body_format=None,
+        unconfirmed_tag=None,
+        _sleep=time.sleep,
+    ):
         self.base_url = base_url.rstrip("/")
         self.username = username
         self.password = password
@@ -298,6 +297,9 @@ class GrampsClient(BlogMixin):
         # Fail-safe (like GRAMPS_ENABLE_DESTRUCTIVE): only the exact string "html"
         # enables HTML bodies; anything else falls back to safe plain text.
         self.blog_body_format = "html" if blog_body_format == "html" else "text"
+        # Name of the tag add_person puts on new people and confirm_person removes.
+        # Defaults to the upstream German "Unbestätigt"; blank falls back to it.
+        self.unconfirmed_tag = (unconfirmed_tag or "").strip() or UNCONFIRMED_TAG
 
     def _login(self):
         """Mint a fresh access token, waiting out one server-side rate limit if needed.
@@ -363,13 +365,13 @@ class GrampsClient(BlogMixin):
         """GET raw bytes (binary download); 401 relogin+retry handled by _authed_request."""
         return self._authed_request("GET", path, timeout=EXPORT_TIMEOUT).content
 
-    def _raw_post_bytes(self, path, data):
-        """POST a raw octet-stream body; returns (status_code, json-or-None). 201 and 202 both ok."""
+    def _raw_post_bytes(self, path, data, content_type="application/octet-stream"):
+        """POST a raw binary body; returns (status_code, json-or-None). 201 and 202 both ok."""
         resp = self._authed_request(
             "POST",
             path,
             timeout=IMPORT_HTTP_TIMEOUT,
-            extra_headers={"Content-Type": "application/octet-stream"},
+            extra_headers={"Content-Type": content_type},
             data=data,
         )
         return resp.status_code, (resp.json() if resp.content else None)
@@ -821,7 +823,7 @@ class GrampsClient(BlogMixin):
         return self._guarded_write(gramps_id, mutate)
 
     def confirm_person(self, gramps_id):
-        tag_handle = self._find_tag_handle(UNCONFIRMED_TAG)
+        tag_handle = self._find_tag_handle(self.unconfirmed_tag)
 
         def mutate(person):
             if tag_handle is not None and tag_handle in person.get("tag_list", []):
@@ -918,7 +920,7 @@ class GrampsClient(BlogMixin):
         if note and note.strip():
             note_handle = self._create_note(note)
 
-        tag_handle = self._get_or_create_tag(UNCONFIRMED_TAG)
+        tag_handle = self._get_or_create_tag(self.unconfirmed_tag)
 
         person_dict = {
             "_class": "Person",

@@ -13,7 +13,7 @@ record-count guards.
 
 ## Tools
 
-The server exposes 27 tools over the MCP **stdio** transport, plus 4 optional destructive
+The server exposes 40 tools over the MCP **stdio** transport, plus 4 optional destructive
 tools (`gramps_delete_person`, `gramps_delete_family`, `gramps_delete_blog_post`,
 `gramps_delete_all_objects`) that are registered only when explicitly enabled — see
 [Destructive tools](#destructive-tools).
@@ -48,6 +48,30 @@ tools (`gramps_delete_person`, `gramps_delete_family`, `gramps_delete_blog_post`
 | `gramps_set_family_parent(family_id, gramps_id, role)` | Set the father or mother of an **existing** family (`role` = `father`/`mother`, an explicit bloodline slot — never reordered by sex, unlike `gramps_add_family`). Adds a missing parent or replaces the wrong one (refusing to set one person as both parents); returns the displaced parent as `previous`. |
 | `gramps_remove_child_from_family(family_id, child_id)` | Remove a person from a family's children (inverse of `gramps_add_child_to_family`) — e.g. detach a spouse wrongly recorded as a child. Siblings are left intact. |
 | `gramps_confirm_person(gramps_id)` | Remove the **unconfirmed** tag, marking a person as confirmed. |
+
+### Events, sources, citations, notes and media
+
+These work on records that **already exist** (people and families created earlier, or by
+hand in Gramps Web). Every write runs under a whole-tree count guard: `/api/metadata/`
+object counts are read before and after, and must move by exactly the stated delta with
+every other type unchanged, or the call raises. Objects created by a call that then fails
+to link them are rolled back best-effort, so failures do not leave orphans.
+
+| Tool | Purpose |
+| --- | --- |
+| `gramps_add_event(target_type, target_id, event_type, year=None, month=None, day=None, quality=None, year_to=None, place=None, place_id=None, description=None, citation_id=None)` | Add an event (birth, death, marriage, immigration, naturalization, residence, … or a custom type) to a person or family, with a full or partial date, a place (matched by name or created, or by `place_id`), and an optional citation. A person's first birth/death becomes their primary one. |
+| `gramps_list_events(target_type, target_id)` | Readable list of a person's or family's events (type, date, place, description). |
+| `gramps_list_places(query=None)` | Find existing places by name, to reuse rather than duplicate. |
+| `gramps_add_source(title, author=None, pubinfo=None, note=None)` | Create a source (record collection, book, website). |
+| `gramps_list_sources(query=None)` | Find sources by title (blog posts excluded). |
+| `gramps_add_citation(source_id, page=None, confidence="normal", year=None, month=None, day=None, quality=None, note=None, target_type=None, target_id=None)` | Cite a source (page/detail, confidence, record date, transcription note), optionally on a person, family, event, media or place. |
+| `gramps_attach_citation(citation_id, target_type, target_id)` | Cite an existing citation on another object (idempotent). |
+| `gramps_add_note(target_type, target_id, text, note_type="general")` | Add a note to an existing person, family, event, citation, source, media or place. |
+| `gramps_list_notes(target_type, target_id)` | List an object's notes with their IDs. |
+| `gramps_update_note(note_id, text)` | Replace a note's text; returns the old text as `before`. |
+| `gramps_set_private(target_type, target_id, private)` | Mark an object private or public (e.g. living people). |
+| `gramps_upload_media(filename, description=None, target_type=None, target_id=None)` | Upload a file from `GRAMPS_MEDIA_UPLOAD_DIR` (path-escape guarded) as a Media object and optionally attach it. |
+| `gramps_rename_tag(old_name, new_name)` | Rename a tag, e.g. the unconfirmed tag (then set `GRAMPS_UNCONFIRMED_TAG` to match). |
 
 ### Blog posts
 

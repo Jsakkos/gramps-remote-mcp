@@ -37,17 +37,21 @@ CI (`.github/workflows/lint.yml`) runs `ruff check`, `ruff format --check` and `
 | `GRAMPS_ENABLE_DESTRUCTIVE` | `1` registers the `gramps_delete_*` tools. Absent = they do not exist |
 | `GRAMPS_BACKUP_DIR` | directory `gramps_export_tree` / `gramps_import_file` may touch |
 | `GRAMPS_BLOG_BODY_FORMAT` | blog post body format |
+| `GRAMPS_UNCONFIRMED_TAG` | name of the tag new people get (default `Unbestätigt`) |
+| `GRAMPS_MEDIA_UPLOAD_DIR` | directory `gramps_upload_media` may read files from |
 
 Never commit real credentials — `.env*` is ignored except `.env.example`.
 
 ## Layout
 
-Four flat modules at the root, no package:
+Five flat modules at the root, no package:
 
 - `server.py` — MCP tool registration only. `create_server(client, ...)` is a factory with a
   closure `register()` decorator; `main()` wires it to stdio.
 - `gramps_client.py` — all Gramps Web REST calls, guards, retry/relogin, polling.
 - `gramps_blog.py` — blog-post CRUD.
+- `gramps_records.py` — events, places, sources, citations, notes, privacy, media and tags on
+  existing objects, all under the whole-tree `_counted()` guard.
 - `backup_store.py` — filesystem access for export/import, with the path-traversal guard.
 
 Tests mirror the modules one-to-one under `tests/`.
@@ -84,7 +88,7 @@ bitten this project before, so they are written down rather than rediscovered:
 1. **PR, always.** `main` is protected by the `protect-main` ruleset — no direct pushes. History
    uses **merge commits**, not squash. Only the repo owner can merge.
 2. **Check the Dockerfile.** It copies an **explicit list** of modules, not `COPY . .`:
-   `COPY backup_store.py gramps_client.py gramps_blog.py server.py ./`. A new root-level module
+   `COPY backup_store.py gramps_client.py gramps_blog.py gramps_records.py server.py ./`. A new root-level module
    that is not added to that line produces an image that builds fine and crashes on import. This
    has shipped broken twice.
 3. **Check the README tool count.** The `## Tools` intro states a number that drifts every wave.

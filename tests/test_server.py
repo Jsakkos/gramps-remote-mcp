@@ -634,12 +634,174 @@ def test_gramps_delete_all_objects_accepts_expected_count_zero():
     client.delete_all_objects.assert_called_once_with(expected_count=0)
 
 
-def test_tool_counts_are_27_off_and_31_on():
+def test_tool_counts_are_40_off_and_44_on():
     # The README states these numbers and they drift every wave; fail here rather than
     # in review. Update both this test and README.md when a wave adds a tool.
     client = MagicMock()
     _, off = create_server(client, enable_destructive=False)
     _, on = create_server(client, enable_destructive=True)
 
-    assert len(off) == 27
-    assert len(on) == 31
+    assert len(off) == 40
+    assert len(on) == 44
+
+
+# --- records on existing objects (events, sources, citations, notes, media) ---
+
+
+def test_gramps_add_event_delegates_all_fields():
+    client = MagicMock()
+    client.add_event.return_value = {"event_id": "E0001"}
+    _, tools = create_server(client)
+
+    result = tools["gramps_add_event"](
+        "person",
+        "I0001",
+        "naturalization",
+        year=1984,
+        month=4,
+        day=13,
+        place="San Francisco, California, USA",
+        description="Petition 318648",
+        citation_id="C0001",
+    )
+
+    client.add_event.assert_called_once_with(
+        "person",
+        "I0001",
+        "naturalization",
+        1984,
+        4,
+        13,
+        None,
+        None,
+        "San Francisco, California, USA",
+        None,
+        "Petition 318648",
+        "C0001",
+    )
+    assert result == {"event_id": "E0001"}
+
+
+def test_gramps_list_events_delegates():
+    client = MagicMock()
+    _, tools = create_server(client)
+    tools["gramps_list_events"]("family", "F0001")
+    client.list_events.assert_called_once_with("family", "F0001")
+
+
+def test_gramps_add_source_and_list_sources_delegate():
+    client = MagicMock()
+    _, tools = create_server(client)
+    tools["gramps_add_source"]("Index", author="NARA", pubinfo="FamilySearch", note="n")
+    client.add_source.assert_called_once_with("Index", "NARA", "FamilySearch", "n")
+    tools["gramps_list_sources"]("index")
+    client.list_sources.assert_called_once_with("index")
+
+
+def test_gramps_add_citation_delegates():
+    client = MagicMock()
+    _, tools = create_server(client)
+    tools["gramps_add_citation"](
+        "S0001", page="p. 3", confidence="high", year=1984, target_type="person", target_id="I1"
+    )
+    client.add_citation.assert_called_once_with(
+        "S0001", "p. 3", "high", 1984, None, None, None, None, "person", "I1"
+    )
+
+
+def test_gramps_attach_citation_delegates():
+    client = MagicMock()
+    _, tools = create_server(client)
+    tools["gramps_attach_citation"]("C0001", "event", "E0001")
+    client.attach_citation.assert_called_once_with("C0001", "event", "E0001")
+
+
+def test_gramps_note_tools_delegate():
+    client = MagicMock()
+    _, tools = create_server(client)
+    tools["gramps_add_note"]("person", "I1", "text", note_type="research")
+    client.add_note.assert_called_once_with("person", "I1", "text", "research")
+    tools["gramps_list_notes"]("person", "I1")
+    client.list_notes.assert_called_once_with("person", "I1")
+    tools["gramps_update_note"]("N0001", "new")
+    client.update_note.assert_called_once_with("N0001", "new")
+
+
+def test_gramps_set_private_delegates():
+    client = MagicMock()
+    _, tools = create_server(client)
+    tools["gramps_set_private"]("person", "I1", True)
+    client.set_private.assert_called_once_with("person", "I1", True)
+
+
+def test_gramps_list_places_and_rename_tag_delegate():
+    client = MagicMock()
+    _, tools = create_server(client)
+    tools["gramps_list_places"]("aegina")
+    client.list_places.assert_called_once_with("aegina")
+    tools["gramps_rename_tag"]("Unbestätigt", "Unconfirmed")
+    client.rename_tag.assert_called_once_with("Unbestätigt", "Unconfirmed")
+
+
+def test_gramps_upload_media_reads_file_and_guesses_mime(tmp_path):
+    (tmp_path / "petition.pdf").write_bytes(b"%PDF-1.4")
+    client = MagicMock()
+    client.upload_media.return_value = {"media_id": "O0001"}
+    _, tools = create_server(client, media_upload_dir=str(tmp_path))
+
+    result = tools["gramps_upload_media"](
+        "petition.pdf", description="Petition", target_type="citation", target_id="C1"
+    )
+
+    client.upload_media.assert_called_once_with(
+        b"%PDF-1.4", "application/pdf", "Petition", "citation", "C1"
+    )
+    assert result == {"media_id": "O0001"}
+
+
+def test_gramps_upload_media_refuses_path_escape(tmp_path):
+    client = MagicMock()
+    _, tools = create_server(client, media_upload_dir=str(tmp_path))
+    with pytest.raises(ValueError):
+        tools["gramps_upload_media"]("../secret.pdf")
+    client.upload_media.assert_not_called()
+
+
+def test_gramps_upload_media_without_dir_errors(monkeypatch):
+    monkeypatch.delenv("GRAMPS_MEDIA_UPLOAD_DIR", raising=False)
+    client = MagicMock()
+    _, tools = create_server(client)
+    with pytest.raises(RuntimeError):
+        tools["gramps_upload_media"]("petition.pdf")
+
+
+def test_gramps_upload_media_dir_from_env(tmp_path, monkeypatch):
+    (tmp_path / "a.jpg").write_bytes(b"JPEG")
+    monkeypatch.setenv("GRAMPS_MEDIA_UPLOAD_DIR", str(tmp_path))
+    client = MagicMock()
+    _, tools = create_server(client)
+    tools["gramps_upload_media"]("a.jpg")
+    client.upload_media.assert_called_once_with(b"JPEG", "image/jpeg", None, None, None)
+
+
+def test_add_person_and_confirm_docstrings_do_not_hardcode_german_tag():
+    _, tools = create_server(MagicMock())
+    for name in ("gramps_add_person", "gramps_confirm_person"):
+        doc = tools[name].__doc__
+        assert "unconfirmed tag" in doc.lower()
+        assert "GRAMPS_UNCONFIRMED_TAG" in doc
+
+
+def test_main_passes_unconfirmed_tag_from_env(monkeypatch):
+    import server
+
+    monkeypatch.setenv("GRAMPS_BASE_URL", "https://example.test")
+    monkeypatch.setenv("GRAMPS_USERNAME", "bot")
+    monkeypatch.setenv("GRAMPS_PASSWORD", "pw")
+    monkeypatch.setenv("GRAMPS_UNCONFIRMED_TAG", "Unconfirmed")
+    with (
+        patch("server.GrampsClient") as client_cls,
+        patch("server.create_server", return_value=(MagicMock(), {})),
+    ):
+        server.main()
+    assert client_cls.call_args.kwargs["unconfirmed_tag"] == "Unconfirmed"

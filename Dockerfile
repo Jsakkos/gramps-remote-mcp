@@ -5,6 +5,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY backup_store.py gramps_client.py gramps_blog.py server.py ./
+COPY backup_store.py gramps_client.py gramps_blog.py gramps_records.py server.py ./
 
 ENTRYPOINT ["python", "server.py"]

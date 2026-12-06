@@ -1,3 +1,4 @@
+import mimetypes
 import os
 
 from mcp.server.fastmcp import FastMCP
@@ -6,7 +7,7 @@ import backup_store
 from gramps_client import GrampsClient
 
 
-def create_server(client, enable_destructive=None, backup_dir=None):
+def create_server(client, enable_destructive=None, backup_dir=None, media_upload_dir=None):
     # Destructive tools (e.g. gramps_delete_person) are OFF by default and are not
     # even registered — clients don't see them — unless explicitly opted in via
     # GRAMPS_ENABLE_DESTRUCTIVE=1 (or enable_destructive=True). Keeps the default
@@ -20,6 +21,8 @@ def create_server(client, enable_destructive=None, backup_dir=None):
 
     if backup_dir is None:
         backup_dir = os.environ.get("GRAMPS_BACKUP_DIR")
+    if media_upload_dir is None:
+        media_upload_dir = os.environ.get("GRAMPS_MEDIA_UPLOAD_DIR")
 
     mcp = FastMCP("gramps-remote-mcp")
     tools = {}
@@ -120,7 +123,11 @@ def create_server(client, enable_destructive=None, backup_dir=None):
         birth_year_to: int | None = None,
         note: str | None = None,
     ) -> str:
-        """Create a new person, tagged 'Unbestätigt' (unconfirmed). Returns the new Gramps ID.
+        """Create a new person, tagged with the unconfirmed tag. Returns the new Gramps ID.
+
+        The unconfirmed tag is named by the server's GRAMPS_UNCONFIRMED_TAG setting
+        (default 'Unbestätigt', German for "unconfirmed"); gramps_confirm_person
+        removes it once the person is verified.
 
         gender: 0=Female, 1=Male, 2=Unknown, 3=Other.
         birth_quality: one of 'exact', 'about', 'before', 'after', 'estimated',
@@ -171,7 +178,10 @@ def create_server(client, enable_destructive=None, backup_dir=None):
 
     @register
     def gramps_confirm_person(gramps_id: str) -> dict:
-        """Remove the 'Unbestätigt' tag from a person, marking them as confirmed."""
+        """Remove the unconfirmed tag from a person, marking them as confirmed.
+
+        The tag's name comes from GRAMPS_UNCONFIRMED_TAG (default 'Unbestätigt').
+        """
         return client.confirm_person(gramps_id)
 
     @register
@@ -301,6 +311,218 @@ def create_server(client, enable_destructive=None, backup_dir=None):
         data = backup_store.read_bytes(path)
         return client.import_file(data, extension)
 
+    # --- records on existing objects -------------------------------------------
+    # Every write below runs under a whole-tree count guard: object counts are
+    # read before and after, and must have moved by exactly the stated delta
+    # (all other types unchanged) or the call raises instead of reporting success.
+
+    @register
+    def gramps_add_event(
+        target_type: str,
+        target_id: str,
+        event_type: str,
+        year: int | None = None,
+        month: int | None = None,
+        day: int | None = None,
+        quality: str | None = None,
+        year_to: int | None = None,
+        place: str | None = None,
+        place_id: str | None = None,
+        description: str | None = None,
+        citation_id: str | None = None,
+    ) -> dict:
+        """Add a new event to an EXISTING person or family. Non-destructive.
+
+        target_type: 'person' or 'family'; target_id: its Gramps ID.
+        event_type: a standard name — birth, death, marriage, divorce, engagement,
+        baptism, christening, burial, cremation, census, residence, immigration,
+        emigration, naturalization, occupation, education, graduation, military
+        service, religion, retirement, will, probate, property, ... — or any other
+        text, which becomes a custom event type.
+        Date: year with optional month and day; quality one of 'exact' (default),
+        'about', 'before', 'after', 'estimated', 'between' (needs year_to). Omit year
+        for an undated event. Impossible dates (e.g. 30 Feb) are rejected.
+        Place: either `place`, a name matched case-insensitively against existing
+        place names and created if none matches (check gramps_list_places first to
+        reuse one), or `place_id` of an existing place — not both.
+        citation_id: optional existing citation to attach to the new event.
+        Birth/death on a person becomes their primary birth/death unless they
+        already have one (then `warning` explains it was added as secondary).
+        Guard: events +1 (places +1 when a place was created), nothing else moves.
+        Returns {event_id, target_type, target_id, place_id, place_created, delta}.
+        """
+        return client.add_event(
+            target_type,
+            target_id,
+            event_type,
+            year,
+            month,
+            day,
+            quality,
+            year_to,
+            place,
+            place_id,
+            description,
+            citation_id,
+        )
+
+    @register
+    def gramps_list_events(target_type: str, target_id: str) -> list:
+        """List the events of a person or family (read-only).
+
+        target_type: 'person' or 'family'. Returns [{event_id, type, date, place,
+        description, citations, private}] with dates rendered like '1984-04-13' or
+        'about 1936'. Use it to check what is already recorded before adding events.
+        """
+        return client.list_events(target_type, target_id)
+
+    @register
+    def gramps_list_places(query: str | None = None) -> list:
+        """List places whose name contains `query` (case-insensitive; omit for all).
+
+        Read-only. Returns [{place_id, name}]. Use before gramps_add_event to reuse
+        an existing place rather than create a near-duplicate.
+        """
+        return client.list_places(query)
+
+    @register
+    def gramps_add_source(
+        title: str,
+        author: str | None = None,
+        pubinfo: str | None = None,
+        note: str | None = None,
+    ) -> dict:
+        """Create a new Source (a record collection, book, register, website ...).
+
+        e.g. title='California, Northern U.S. District Court Naturalization Index,
+        1852-1989', author='NARA', pubinfo='FamilySearch'. Check gramps_list_sources
+        first to avoid duplicates. Optional `note` is attached to the source.
+        Guard: sources +1 (notes +1 with a note). Returns {source_id, delta}.
+        """
+        return client.add_source(title, author, pubinfo, note)
+
+    @register
+    def gramps_list_sources(query: str | None = None) -> list:
+        """List sources whose title contains `query` (case-insensitive; omit for all).
+
+        Read-only. Blog posts (sources tagged 'Blog') are excluded.
+        Returns [{source_id, title, author}].
+        """
+        return client.list_sources(query)
+
+    @register
+    def gramps_add_citation(
+        source_id: str,
+        page: str | None = None,
+        confidence: str = "normal",
+        year: int | None = None,
+        month: int | None = None,
+        day: int | None = None,
+        quality: str | None = None,
+        note: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> dict:
+        """Create a Citation of an existing source, optionally attached to an object.
+
+        page: where in the source (e.g. 'Petition no. 318648; FamilySearch ark:/...').
+        confidence: 'very_low', 'low', 'normal' (default), 'high', 'very_high'.
+        Date (year/month/day/quality) is the date of the record itself.
+        note: optional transcription or comment, attached to the citation.
+        target_type/target_id (together or neither): 'person', 'family', 'event',
+        'media' or 'place' to cite it on. To cite the same citation on more
+        objects, use gramps_attach_citation.
+        Guard: citations +1 (notes +1 with a note).
+        Returns {citation_id, source_id, attached_to, delta}.
+        """
+        return client.add_citation(
+            source_id, page, confidence, year, month, day, quality, note, target_type, target_id
+        )
+
+    @register
+    def gramps_attach_citation(citation_id: str, target_type: str, target_id: str) -> dict:
+        """Attach an EXISTING citation to a person, family, event, media or place.
+
+        Idempotent: if already attached, nothing is written and already_attached
+        is true. Guard: no object count changes.
+        Returns {citation_id, target_type, target_id, already_attached}.
+        """
+        return client.attach_citation(citation_id, target_type, target_id)
+
+    @register
+    def gramps_add_note(
+        target_type: str, target_id: str, text: str, note_type: str = "general"
+    ) -> dict:
+        """Add a note to an EXISTING person, family, event, citation, source, media or place.
+
+        note_type: 'general' (default), 'research' or 'transcript'.
+        Guard: notes +1. Returns {note_id, target_type, target_id, delta}.
+        """
+        return client.add_note(target_type, target_id, text, note_type)
+
+    @register
+    def gramps_list_notes(target_type: str, target_id: str) -> list:
+        """List the notes on a person, family, event, citation, source, media or place.
+
+        Read-only. Returns [{note_id, text, private}] — use the note_id with
+        gramps_update_note to correct a note.
+        """
+        return client.list_notes(target_type, target_id)
+
+    @register
+    def gramps_update_note(note_id: str, text: str) -> dict:
+        """Replace the full text of an existing note. Overwrites the old text.
+
+        The previous text is returned as `before`, so the change can be undone by
+        calling this again with it. Text styling ranges are cleared. Guard: no
+        object count changes. Returns {note_id, before, after}.
+        """
+        return client.update_note(note_id, text)
+
+    @register
+    def gramps_set_private(target_type: str, target_id: str, private: bool) -> dict:
+        """Mark an object private (true) or public (false).
+
+        target_type: 'person', 'family', 'event', 'citation', 'source', 'note',
+        'media' or 'place'. Private records are hidden from guests and from exports
+        that exclude private data — use it for living people. Guard: no object
+        count changes. Returns {target_type, target_id, before, after}.
+        """
+        return client.set_private(target_type, target_id, private)
+
+    @register
+    def gramps_upload_media(
+        filename: str,
+        description: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> dict:
+        """Upload a file from the server's media upload directory as a Media object.
+
+        `filename` is relative to GRAMPS_MEDIA_UPLOAD_DIR (paths escaping it are
+        refused); its MIME type is guessed from the extension. Gramps stores its
+        own copy, so the original may be removed afterwards. Optionally attach it
+        to a 'person', 'family', 'event', 'citation' or 'source' (target_type and
+        target_id together). Guard: media +1.
+        Returns {media_id, attached_to, delta}. Requires GRAMPS_MEDIA_UPLOAD_DIR.
+        """
+        if not media_upload_dir:
+            raise RuntimeError("GRAMPS_MEDIA_UPLOAD_DIR is not configured; cannot upload.")
+        path = backup_store.resolve_import_path(media_upload_dir, filename)
+        mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        data = backup_store.read_bytes(path)
+        return client.upload_media(data, mime, description, target_type, target_id)
+
+    @register
+    def gramps_rename_tag(old_name: str, new_name: str) -> dict:
+        """Rename an existing tag everywhere it is used (it is one shared object).
+
+        Refuses if a tag named new_name already exists. If you rename the
+        unconfirmed tag, set GRAMPS_UNCONFIRMED_TAG to the new name too, or
+        gramps_add_person will create the old name again. Returns {before, after}.
+        """
+        return client.rename_tag(old_name, new_name)
+
     if enable_destructive:
 
         @register
@@ -381,6 +603,7 @@ def main():
         username=os.environ["GRAMPS_USERNAME"],
         password=os.environ["GRAMPS_PASSWORD"],
         blog_body_format=os.environ.get("GRAMPS_BLOG_BODY_FORMAT"),
+        unconfirmed_tag=os.environ.get("GRAMPS_UNCONFIRMED_TAG"),
     )
     mcp, _ = create_server(client)
     mcp.run(transport="stdio")

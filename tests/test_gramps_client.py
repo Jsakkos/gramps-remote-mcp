@@ -4269,3 +4269,16 @@ def test_delete_all_objects_wraps_a_rate_limited_relogin_during_confirmation(
     # read or changed / just repeat the call" inside TokenRateLimitError would contradict
     # the wrapper that carries it. It must scope its claim to the login itself.
     assert "nothing was read or changed" not in message
+
+
+@patch("gramps_client.requests.request")
+@patch("gramps_client.requests.post")
+def test_raw_post_bytes_sends_given_content_type(mock_post, mock_request):
+    mock_post.return_value = make_response({"access_token": "tok"})
+    mock_request.return_value = make_response([{"type": "add"}], 201)
+    client = GrampsClient("https://example.test", "bot", "secret")
+
+    client._raw_post_bytes("/api/media/", b"%PDF", content_type="application/pdf")
+
+    headers = mock_request.call_args.kwargs["headers"]
+    assert headers["Content-Type"] == "application/pdf"
